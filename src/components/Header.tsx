@@ -203,7 +203,7 @@ export default function Header() {
                 </span>
               </div>
               <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">
-                {formatHeaderDateTime(lastUpdatedTime, language)}
+                {lastUpdatedTime ? formatHeaderDateTime(lastUpdatedTime, language) : '\u00A0'}
               </p>
             </div>
           </Link>

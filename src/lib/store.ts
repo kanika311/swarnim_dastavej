@@ -137,9 +137,10 @@ class PlatformStore {
   }
 
   createArticle(data: Partial<Article>): Article {
+    const articleId = data.id || `art-${Date.now()}`;
     const newArticle: Article = {
-      id: `art-${Date.now()}`,
-      slug: data.headline ? data.headline.slice(0, 40).replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '-').toLowerCase() : `art-${Date.now()}`,
+      id: articleId,
+      slug: data.slug || (data.headline ? data.headline.slice(0, 40).replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '-').toLowerCase() : articleId),
       headline: data.headline || 'शीर्षक उपलब्ध नहीं',
       subHeadline: data.subHeadline || '',
       body: data.body ? sanitizeArticleHtml(data.body) : '',
@@ -285,7 +286,13 @@ class PlatformStore {
     return newSub;
   }
 
-  reviewSubmission(id: string, action: 'approve' | 'reject' | 'send_back', comments?: string, reviewerName = 'प्रधान संपादक') {
+  reviewSubmission(
+    id: string,
+    action: 'approve' | 'reject' | 'send_back',
+    comments?: string,
+    reviewerName = 'प्रधान संपादक',
+    options?: { skipArticleCreation?: boolean; articleId?: string }
+  ) {
     const sub = this.getSubmissionById(id);
     if (!sub) return null;
 
@@ -304,22 +311,33 @@ class PlatformStore {
         note: comments || 'खबर स्वीकृत एवं प्रकाशित।'
       });
 
-      // Automatically publish into published articles
-      this.createArticle({
-        headline: sub.headline,
-        subHeadline: sub.subHeadline,
-        body: sub.body,
-        category: sub.category,
-        city: sub.city,
-        language: sub.language,
-        coverImage: sub.media?.[0]?.url || 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=1000&auto=format&fit=crop&q=80',
-        author: {
-          id: sub.submittedBy.id,
-          name: `${sub.submittedBy.name} (नागरिक पत्रकार)`,
-          role: 'citizen_journalist'
-        },
-        tags: [sub.city, 'स्वर्णिम दूत', 'ग्राउंड रिपोर्ट']
-      });
+      // Automatically publish into in-memory articles only when DB didn't already publish it
+      if (!options?.skipArticleCreation) {
+        const existingArticle = sub.publishedArticleId ? this.getArticleById(sub.publishedArticleId) : undefined;
+        if (existingArticle) {
+          existingArticle.status = 'published';
+        } else {
+          const created = this.createArticle({
+            id: options?.articleId || `art-${sub.id}`,
+            headline: sub.headline,
+            subHeadline: sub.subHeadline,
+            body: sub.body,
+            category: sub.category,
+            city: sub.city,
+            language: sub.language,
+            coverImage: sub.media?.[0]?.url || 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=1000&auto=format&fit=crop&q=80',
+            author: {
+              id: sub.submittedBy.id,
+              name: `${sub.submittedBy.name} (सत्यापित ग्राउंड रिपोर्ट)`,
+              role: 'citizen_journalist'
+            },
+            tags: [sub.city, 'स्वर्णिम दूत', 'ग्राउंड रिपोर्ट']
+          });
+          sub.publishedArticleId = created.id;
+        }
+      } else if (options?.articleId) {
+        sub.publishedArticleId = options.articleId;
+      }
     } else if (action === 'send_back') {
       sub.status = 'sent_back';
       sub.revisionHistory?.push({

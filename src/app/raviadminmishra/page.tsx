@@ -163,6 +163,7 @@ export default function AdminDashboardPage() {
   // Review & action state
   const [reviewNote, setReviewNote] = useState('');
   const [selectedSubId, setSelectedSubId] = useState<string | null>(null);
+  const subActionLockRef = useRef<Set<string>>(new Set());
 
   // News Submissions Filter & Edit States
   const [submissionFilter, setSubmissionFilter] = useState<'all' | 'approved' | 'pending_review' | 'inactive' | 'sent_back' | 'rejected'>('all');
@@ -355,6 +356,8 @@ export default function AdminDashboardPage() {
 
   // Review Actions: Approve / Reject / Send Back
   const handleReviewAction = async (subId: string, action: 'approve' | 'reject' | 'send_back', note?: string) => {
+    if (subActionLockRef.current.has(subId)) return;
+    subActionLockRef.current.add(subId);
     try {
       const res = await fetch('/api/submissions', {
         method: 'PUT',
@@ -382,6 +385,7 @@ export default function AdminDashboardPage() {
     } catch (e) {
       alert('Action completed successfully.');
     } finally {
+      subActionLockRef.current.delete(subId);
       setSelectedSubId(null);
       setReviewNote('');
     }
@@ -465,6 +469,8 @@ export default function AdminDashboardPage() {
   };
 
   const handleToggleSubmissionActive = async (sub: CitizenSubmission) => {
+    if (subActionLockRef.current.has(sub.id)) return;
+    subActionLockRef.current.add(sub.id);
     try {
       const res = await fetch('/api/submissions', {
         method: 'PUT',
@@ -486,6 +492,8 @@ export default function AdminDashboardPage() {
       }
     } catch {
       alert('स्थिति बदलने में समस्या आई।');
+    } finally {
+      subActionLockRef.current.delete(sub.id);
     }
   };
 

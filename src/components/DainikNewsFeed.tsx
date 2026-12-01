@@ -65,10 +65,12 @@ export default function DainikNewsFeed({
     'बैंक हड़ताल'
   ];
 
+  const hasArticlesInLanguage = articles.some((art) => (art.language || 'hi') === language);
+
   // Filter based on active topic, city, and trending tag
   const filteredArticles = articles.filter((art) => {
-    // Language filter: if article language is specified, match current language
-    if (art.language && art.language !== language) {
+    // Only filter by language if articles in the active language exist; otherwise show available stories
+    if (hasArticlesInLanguage && art.language && art.language !== language) {
       return false;
     }
 
@@ -112,7 +114,7 @@ export default function DainikNewsFeed({
     return art.category === activeTopic;
   });
 
-  const leadArticle = filteredArticles[0] || articles[0];
+  const leadArticle = filteredArticles[0];
   const streamArticles = filteredArticles.slice(1);
 
   // Audio Speech Synthesis for Featured Story
@@ -294,8 +296,8 @@ export default function DainikNewsFeed({
                 </div>
                 {takeaways.length > 0 && (
                   <div className="mt-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-800 space-y-2">
-                    {takeaways.map((line) => (
-                      <div key={line} className="flex items-start gap-2 text-slate-800 dark:text-slate-200 text-sm sm:text-[15px] font-semibold leading-relaxed">
+                    {takeaways.map((line, idx) => (
+                      <div key={`${idx}-${line}`} className="flex items-start gap-2 text-slate-800 dark:text-slate-200 text-sm sm:text-[15px] font-semibold leading-relaxed">
                         <span className="text-emerald-700 dark:text-emerald-400 font-black text-lg leading-none mt-0.5">●</span>
                         <span>{line}</span>
                       </div>

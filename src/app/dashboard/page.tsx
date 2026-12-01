@@ -103,6 +103,7 @@ function JournalistDashboardContent() {
   const [editingSubmissionId, setEditingSubmissionId] = useState<string | null>(null);
   const newsFileInputRef = useRef<HTMLInputElement>(null);
   const newsVideoInputRef = useRef<HTMLInputElement>(null);
+  const newsSubmitLockRef = useRef(false);
 
   // User Reports State
   const [mySubmissions, setMySubmissions] = useState<CitizenSubmission[]>([]);
@@ -525,6 +526,9 @@ function JournalistDashboardContent() {
   // Handle News Submission Form Submit
   const handleNewsFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (newsSubmitLockRef.current || isSubmittingNews) {
+      return;
+    }
     if (!headline.trim() || !bodyText.trim()) {
       addNotification('कृपया शीर्षक और खबर का विवरण अवश्य भरें।');
       return;
@@ -535,6 +539,7 @@ function JournalistDashboardContent() {
       return;
     }
 
+    newsSubmitLockRef.current = true;
     setIsSubmittingNews(true);
     setSubmitSuccess(null);
 
@@ -565,7 +570,7 @@ function JournalistDashboardContent() {
         res = await fetch('/api/submissions', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: editingSubmissionId, ...submissionPayload, status: 'pending_review' })
+          body: JSON.stringify({ id: editingSubmissionId, action: 'revise', ...submissionPayload, status: 'pending_review' })
         });
       } else {
         res = await fetch('/api/submissions', {
@@ -594,6 +599,7 @@ function JournalistDashboardContent() {
     } catch {
       addNotification('सर्वर से संपर्क नहीं हो सका।');
     } finally {
+      newsSubmitLockRef.current = false;
       setIsSubmittingNews(false);
     }
   };

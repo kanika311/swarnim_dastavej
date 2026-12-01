@@ -15,21 +15,42 @@ import { stripHtml } from '@/lib/textCleaners';
 export default function CategoryListingPage() {
   const params = useParams();
   const slug = (params?.slug as string) || 'all';
-  const { language } = useApp();
+  const { language, sessionReady } = useApp();
   const [playingId, setPlayingId] = useState<string | null>(null);
 
   const [articles, setArticles] = useState<Article[]>([]);
 
   useEffect(() => {
-    fetch(`/api/articles?lang=${language}`)
-      .then(res => res.json())
-      .then(data => {
-        setArticles(data.success && Array.isArray(data.data) ? data.data : []);
-      })
-      .catch(() => {
-        setArticles([]);
-      });
-  }, [language]);
+    if (!sessionReady) return;
+    let cancelled = false;
+
+    const loadCategoryArticles = async () => {
+      try {
+        const res = await fetch(`/api/articles?lang=${encodeURIComponent(language)}`);
+        const data = await res.json();
+        let incoming: Article[] = data.success && Array.isArray(data.data) ? data.data : [];
+
+        if (incoming.length === 0 && language !== 'hi') {
+          const fallbackRes = await fetch('/api/articles');
+          const fallbackData = await fallbackRes.json();
+          incoming = fallbackData.success && Array.isArray(fallbackData.data) ? fallbackData.data : [];
+        }
+
+        if (!cancelled) {
+          setArticles(incoming);
+        }
+      } catch {
+        if (!cancelled) {
+          setArticles([]);
+        }
+      }
+    };
+
+    loadCategoryArticles();
+    return () => {
+      cancelled = true;
+    };
+  }, [language, sessionReady]);
 
   const getCategoryTitle = (s: string) => {
     switch (s) {
@@ -48,8 +69,10 @@ export default function CategoryListingPage() {
 
   const meta = getCategoryTitle(slug);
 
+  const hasArticlesInLanguage = articles.some(a => (a.language || 'hi') === language);
+
   const filtered = articles.filter(a => {
-    if ((a.language || 'hi') !== language) return false;
+    if (hasArticlesInLanguage && (a.language || 'hi') !== language) return false;
     if (slug === 'all') return true;
     if (slug === 'videos') return a.showOnVideos === true;
     if (slug === 'sultanpur' || slug === 'sitapur') return a.category === 'sultanpur' || a.category === 'sitapur' || a.city === 'सुल्तानपुर' || a.city === 'Sultanpur' || a.city === 'सीतापुर' || a.city === 'Sitapur';

@@ -12,23 +12,43 @@ import { useApp } from '@/context/AppContext';
 import { MapPin, X } from 'lucide-react';
 
 export default function HomePage() {
-  const { selectedCity, setSelectedCity, fontSize, homeViewMode, language } = useApp();
+  const { selectedCity, setSelectedCity, fontSize, homeViewMode, language, sessionReady } = useApp();
   const [articles, setArticles] = useState<Article[]>([]);
   const [activeTopic, setActiveTopic] = useState<string>('all');
   const [showMobileTopicsDrawer, setShowMobileTopicsDrawer] = useState<boolean>(false);
 
-  // Load latest articles whenever active language changes
+  // Load latest articles once session language is ready; fall back to all published articles if none exist in selected language
   useEffect(() => {
-    fetch(`/api/articles?lang=${language}`)
-      .then((res) => res.json())
-      .then((data) => {
-        const incoming: Article[] = data.success && Array.isArray(data.data) ? data.data : [];
-        setArticles(incoming.filter(a => !a.language || a.language === language));
-      })
-      .catch(() => {
-        setArticles([]);
-      });
-  }, [language]);
+    if (!sessionReady) return;
+    let cancelled = false;
+
+    const loadArticles = async () => {
+      try {
+        const res = await fetch(`/api/articles?lang=${encodeURIComponent(language)}`);
+        const data = await res.json();
+        let incoming: Article[] = data.success && Array.isArray(data.data) ? data.data : [];
+
+        if (incoming.length === 0 && language !== 'hi') {
+          const fallbackRes = await fetch('/api/articles');
+          const fallbackData = await fallbackRes.json();
+          incoming = fallbackData.success && Array.isArray(fallbackData.data) ? fallbackData.data : [];
+        }
+
+        if (!cancelled) {
+          setArticles(incoming);
+        }
+      } catch {
+        if (!cancelled) {
+          setArticles([]);
+        }
+      }
+    };
+
+    loadArticles();
+    return () => {
+      cancelled = true;
+    };
+  }, [language, sessionReady]);
 
   const fontClass = fontSize === 'lg' ? 'text-lg' : fontSize === 'sm' ? 'text-sm' : 'text-base';
 

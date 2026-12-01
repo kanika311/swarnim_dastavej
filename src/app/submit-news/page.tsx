@@ -58,6 +58,7 @@ export default function SubmitNewsPage() {
   // Submissions list
   const [submissions, setSubmissions] = useState<CitizenSubmission[]>(INITIAL_SUBMISSIONS);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [submissionSuccessMsg, setSubmissionSuccessMsg] = useState<string | null>(null);
 
   // Fetch live submissions
@@ -171,11 +172,15 @@ export default function SubmitNewsPage() {
 
   const handleSubmit = async (e: React.FormEvent, isDraft = false) => {
     e.preventDefault();
+    if (submitLockRef.current || isSubmitting) {
+      return;
+    }
     if (!headline.trim() || !bodyText.trim()) {
       alert('कृपया शीर्षक और खबर का विवरण भरें।');
       return;
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     const finalCity = (isCustomCity && customCity.trim()) ? customCity.trim() : city;
     const payload = {
@@ -236,6 +241,7 @@ export default function SubmitNewsPage() {
     } catch (err) {
       alert('खबर सबमिट करने में समस्या आई।');
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   };

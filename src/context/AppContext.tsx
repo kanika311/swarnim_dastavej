@@ -100,13 +100,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Unlocked E-Paper keys: e.g. ['all'] for monthly/yearly or ['2026-09-30', 'epaper-123'] for single editions
   const [unlockedEpaperKeys, setUnlockedEpaperKeys] = useState<string[]>([]);
 
-  // Dynamic Site Last Updated Date & Time
-  const [lastUpdatedTime, setLastUpdatedTime] = useState<string>(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('swarnim_last_update') || new Date().toISOString();
-    }
-    return new Date().toISOString();
-  });
+  // Dynamic Site Last Updated Date & Time (populated after mount to prevent SSR hydration mismatch)
+  const [lastUpdatedTime, setLastUpdatedTime] = useState<string>('');
 
   const recordUpdate = (date?: string) => {
     const now = date || new Date().toISOString();
@@ -230,6 +225,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (savedLang === 'hi' || savedLang === 'en' || savedLang === 'ur') {
         setLanguage(savedLang);
       }
+
+      // Load last updated timestamp client-side after hydration
+      const savedUpdate = localStorage.getItem('swarnim_last_update');
+      setLastUpdatedTime(savedUpdate || new Date().toISOString());
     } catch (e) {}
     setSessionReady(true);
   }, []);

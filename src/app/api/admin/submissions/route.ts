@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { connectToDatabase } from '@/lib/mongodb';
 import CitizenSubmissionModel from '@/models/CitizenSubmission';
-import ArticleModel from '@/models/Article';
 import { platformStore } from '@/lib/store';
 import { INITIAL_SUBMISSIONS } from '@/lib/initialData';
+import { ensurePublishedArticleForSubmission } from '@/lib/submissionPublisher';
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -43,7 +43,8 @@ export async function PUT(request: NextRequest) {
     }
 
     const timestamp = new Date().toISOString();
-    let updatedSub = null;
+    let updatedSub: { publishedArticleId?: string } | null = null;
+    let handledByDb = false;
 
     // Try MongoDB first
     try {
@@ -61,62 +62,30 @@ export async function PUT(request: NextRequest) {
         }
 
         if (subDoc) {
+          handledByDb = true;
           subDoc.status = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'sent_back';
           subDoc.editorComments = comments;
           subDoc.reviewedBy = reviewerName;
           subDoc.reviewedAt = timestamp;
           subDoc.updatedAt = timestamp;
           await subDoc.save();
-          updatedSub = subDoc.toObject();
 
-          // If approved, automatically publish to Article collection in MongoDB!
           if (action === 'approve') {
-            const articleId = `art-${Date.now()}`;
-            const slug = subDoc.headline
-              .slice(0, 40)
-              .replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '-')
-              .toLowerCase();
-
-            const newArticle = new ArticleModel({
-              id: articleId,
-              slug,
-              headline: subDoc.headline,
-              subHeadline: subDoc.subHeadline || '',
-              body: subDoc.body,
-              excerpt: subDoc.body.slice(0, 150) + '...',
-              category: subDoc.category || 'sultanpur',
-              city: subDoc.city || 'सुल्तानपुर',
-              language: subDoc.language || 'hi',
-              coverImage: subDoc.media?.[0]?.url || 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=1000&auto=format&fit=crop&q=80',
-              mediaGallery: subDoc.media,
-              author: {
-                id: subDoc.submittedBy?.id || 'citizen_user',
-                name: `${subDoc.submittedBy?.name || 'नागरिक पत्रकार'} (सत्यापित ग्राउंड रिपोर्ट)`,
-                role: 'citizen_journalist'
-              },
-              isBreaking: false,
-              isTrending: true,
-              isSponsored: false,
-              publishedAt: timestamp,
-              viewsCount: 1,
-              likesCount: 0,
-              commentsCount: 0,
-              sharesCount: 0,
-              tags: ['नागरिक पत्रकारिता', subDoc.city || 'सुल्तानपुर', 'ग्राउंड रिपोर्ट'],
-              readingTimeMinutes: Math.max(1, Math.ceil(subDoc.body.length / 400)),
-              status: 'published'
-            });
-
-            await newArticle.save();
+            await ensurePublishedArticleForSubmission(subDoc, timestamp);
           }
+
+          updatedSub = subDoc.toObject();
         }
       }
-    } catch (dbErr: any) {
-      console.warn('MongoDB review error, applying memory store:', dbErr?.message);
+    } catch (dbErr: unknown) {
+      console.warn('MongoDB review error, applying memory store:', dbErr instanceof Error ? dbErr.message : dbErr);
     }
 
-    // Also update in-memory store for instant UI sync
-    const storeSub = platformStore.reviewSubmission(id, action, comments, reviewerName);
+    // Also update in-memory store for instant UI sync without creating a duplicate in-memory article
+    const storeSub = platformStore.reviewSubmission(id, action, comments, reviewerName, {
+      skipArticleCreation: handledByDb,
+      articleId: updatedSub?.publishedArticleId,
+    });
 
     return NextResponse.json({
       success: true,

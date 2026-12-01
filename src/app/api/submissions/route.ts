@@ -3,6 +3,7 @@ import { platformStore } from '@/lib/store';
 import { connectToDatabase } from '@/lib/mongodb';
 import CitizenSubmissionModel from '@/models/CitizenSubmission';
 import ArticleModel from '@/models/Article';
+import { ensurePublishedArticleForSubmission } from '@/lib/submissionPublisher';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -59,15 +60,66 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    if (!body.headline || !body.body) {
+    const trimmedHeadline = typeof body.headline === 'string' ? body.headline.trim() : '';
+    const trimmedBody = typeof body.body === 'string' ? body.body.trim() : '';
+    if (!trimmedHeadline || !trimmedBody) {
       return NextResponse.json({ success: false, message: 'शीर्षक और विवरण अनिवार्य हैं।' }, { status: 400 });
     }
 
-    const newSubmission = platformStore.createSubmission(body);
+    const submitterId = body.submittedBy?.id;
+    const recentCutoffIso = new Date(Date.now() - 30_000).toISOString();
+
+    // Prevent accidental double-submission (same user + headline + body within 30s)
+    const recentStoreDuplicate = platformStore.getSubmissions().find(
+      (sub) =>
+        sub.headline.trim() === trimmedHeadline &&
+        sub.body.trim() === trimmedBody &&
+        (!submitterId || sub.submittedBy?.id === submitterId) &&
+        sub.submittedAt >= recentCutoffIso
+    );
+    if (recentStoreDuplicate) {
+      return NextResponse.json({
+        success: true,
+        message: 'आपकी खबर संपादकीय समीक्षा हेतु सफलतापूर्वक भेज दी गई है। एडमिन द्वारा अनुमोदन के बाद ही मुख्य पृष्ठ पर दिखेगी।',
+        data: recentStoreDuplicate,
+      }, { status: 201 });
+    }
+
+    let dbConn: Awaited<ReturnType<typeof connectToDatabase>> = null;
+    try {
+      dbConn = await connectToDatabase();
+      if (dbConn) {
+        const dupQuery: Record<string, unknown> = {
+          headline: trimmedHeadline,
+          body: trimmedBody,
+          submittedAt: { $gte: recentCutoffIso },
+        };
+        if (submitterId) {
+          dupQuery['submittedBy.id'] = submitterId;
+        }
+        const existingDbSub = await CitizenSubmissionModel.findOne(dupQuery).lean().exec();
+        if (existingDbSub) {
+          return NextResponse.json({
+            success: true,
+            message: 'आपकी खबर संपादकीय समीक्षा हेतु सफलतापूर्वक भेज दी गई है। एडमिन द्वारा अनुमोदन के बाद ही मुख्य पृष्ठ पर दिखेगी।',
+            data: existingDbSub,
+          }, { status: 201 });
+        }
+      }
+    } catch (dupErr: unknown) {
+      const message = dupErr instanceof Error ? dupErr.message : 'MongoDB duplicate check error';
+      console.warn(message);
+    }
+
+    const newSubmission = platformStore.createSubmission({
+      ...body,
+      headline: trimmedHeadline,
+      body: trimmedBody,
+    });
 
     // Save into MongoDB
     try {
-      const conn = await connectToDatabase();
+      const conn = dbConn ?? (await connectToDatabase());
       if (conn) {
         const subDoc = new CitizenSubmissionModel(newSubmission);
         await subDoc.save();
@@ -144,72 +196,79 @@ export async function PUT(request: Request) {
 
     // 2. Toggle Active / Inactive
     if (action === 'toggle_active') {
-      const current = platformStore.getSubmissionById(id);
-      const newStatus = (current?.status === 'approved') ? 'inactive' : 'approved';
-      let updated = platformStore.updateSubmission(id, { 
-        status: newStatus,
-        editorComments: newStatus === 'inactive' ? 'व्यवस्थापक द्वारा निष्क्रिय (Inactive) किया गया' : (body.comments || 'सक्रिय (Active) व स्वीकृत')
-      });
+      let updated: unknown = null;
+      let resolvedStatus: 'approved' | 'inactive' = 'approved';
+      let handledByDb = false;
 
       try {
         const conn = await connectToDatabase();
         if (conn) {
-          const subDoc = await CitizenSubmissionModel.findOne({ id }).exec();
-          if (subDoc) {
-            subDoc.status = newStatus;
-            subDoc.updatedAt = timestamp;
-            if (newStatus === 'inactive') {
-              subDoc.editorComments = 'व्यवस्थापक द्वारा निष्क्रिय (Inactive) किया गया';
+          let subDoc = await CitizenSubmissionModel.findOne({ id }).exec();
+          if (!subDoc) {
+            const memSub = platformStore.getSubmissionById(id);
+            if (memSub) {
+              subDoc = new CitizenSubmissionModel(memSub);
+              await subDoc.save();
             }
+          }
+          if (subDoc) {
+            handledByDb = true;
+            resolvedStatus = subDoc.status === 'approved' ? 'inactive' : 'approved';
+            subDoc.status = resolvedStatus;
+            subDoc.updatedAt = timestamp;
+            subDoc.editorComments =
+              resolvedStatus === 'inactive'
+                ? 'व्यवस्थापक द्वारा निष्क्रिय (Inactive) किया गया'
+                : (body.comments || 'सक्रिय (Active) व स्वीकृत');
             await subDoc.save();
-            updated = subDoc.toObject() as any;
 
-            if (newStatus === 'approved') {
-              const articleDoc = new ArticleModel({
-                id: `art-${Date.now()}`,
-                slug: subDoc.headline.slice(0, 40).replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '-').toLowerCase(),
-                headline: subDoc.headline,
-                subHeadline: subDoc.subHeadline || '',
-                body: subDoc.body,
-                excerpt: subDoc.body.slice(0, 150) + '...',
-                category: subDoc.category || 'sultanpur',
-                city: subDoc.city || 'सुल्तानपुर',
-                language: subDoc.language || 'hi',
-                coverImage: subDoc.media?.[0]?.url || 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=1000&auto=format&fit=crop&q=80',
-                mediaGallery: subDoc.media,
-                author: {
-                  id: subDoc.submittedBy?.id || 'citizen_user',
-                  name: `${subDoc.submittedBy?.name || 'नागरिक पत्रकार'} (सत्यापित ग्राउंड रिपोर्ट)`,
-                  role: 'citizen_journalist'
-                },
-                isBreaking: false,
-                isTrending: true,
-                isSponsored: false,
-                publishedAt: timestamp,
-                viewsCount: 1,
-                likesCount: 0,
-                commentsCount: 0,
-                sharesCount: 0,
-                tags: ['नागरिक पत्रकारिता', subDoc.city || 'सुल्तानपुर'],
-                readingTimeMinutes: Math.max(1, Math.ceil(subDoc.body.length / 400)),
-                status: 'published'
-              });
-              await articleDoc.save();
+            if (resolvedStatus === 'approved') {
+              await ensurePublishedArticleForSubmission(subDoc, timestamp);
+            } else if (subDoc.publishedArticleId) {
+              await ArticleModel.updateOne(
+                { id: subDoc.publishedArticleId },
+                { $set: { status: 'inactive' } }
+              ).exec();
+            }
+
+            updated = subDoc.toObject();
+            platformStore.updateSubmission(id, {
+              status: resolvedStatus,
+              editorComments: subDoc.editorComments,
+              publishedArticleId: subDoc.publishedArticleId,
+            });
+          }
+        }
+      } catch (dbErr: unknown) {
+        console.warn('MongoDB toggle_active error:', dbErr instanceof Error ? dbErr.message : dbErr);
+      }
+
+      if (!handledByDb) {
+        const current = platformStore.getSubmissionById(id);
+        if (current) {
+          resolvedStatus = current.status === 'approved' ? 'inactive' : 'approved';
+          if (resolvedStatus === 'approved') {
+            updated = platformStore.reviewSubmission(id, 'approve', body.comments || 'सक्रिय (Active) व स्वीकृत', reviewerName);
+          } else {
+            updated = platformStore.updateSubmission(id, {
+              status: 'inactive',
+              editorComments: 'व्यवस्थापक द्वारा निष्क्रिय (Inactive) किया गया',
+            });
+            if (current.publishedArticleId) {
+              platformStore.updateArticle(current.publishedArticleId, { status: 'inactive' });
             }
           }
         }
-      } catch (dbErr: any) {
-        console.warn('MongoDB toggle_active error:', dbErr?.message);
       }
 
       if (!updated) {
         return NextResponse.json({ success: false, message: 'Submission not found' }, { status: 404 });
       }
 
-      return NextResponse.json({ 
-        success: true, 
-        message: newStatus === 'approved' ? 'खबर अब सक्रिय (Active) है।' : 'खबर निष्क्रिय (Inactive) कर दी गई है।', 
-        data: updated 
+      return NextResponse.json({
+        success: true,
+        message: resolvedStatus === 'approved' ? 'खबर अब सक्रिय (Active) है।' : 'खबर निष्क्रिय (Inactive) कर दी गई है।',
+        data: updated,
       });
     }
 
@@ -248,61 +307,47 @@ export async function PUT(request: Request) {
     }
 
     // 4. Review Actions (approve / reject / send_back)
-    let updated = platformStore.reviewSubmission(id, action, comments, reviewerName);
+    let updated: unknown = null;
+    let handledByDb = false;
 
-    // Update in MongoDB
+    // Update in MongoDB first so we don't also create a separate in-memory duplicate article
     try {
       const conn = await connectToDatabase();
       if (conn) {
-        const subDoc = await CitizenSubmissionModel.findOne({ id }).exec();
+        let subDoc = await CitizenSubmissionModel.findOne({ id }).exec();
+        if (!subDoc) {
+          const memSub = platformStore.getSubmissionById(id);
+          if (memSub) {
+            subDoc = new CitizenSubmissionModel(memSub);
+            await subDoc.save();
+          }
+        }
         if (subDoc) {
+          handledByDb = true;
           subDoc.status = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'sent_back';
           subDoc.editorComments = comments;
           subDoc.reviewedBy = reviewerName;
           subDoc.reviewedAt = timestamp;
           subDoc.updatedAt = timestamp;
           await subDoc.save();
-          updated = subDoc.toObject() as any;
 
-          // If approved, create published article in MongoDB
           if (action === 'approve') {
-            const articleDoc = new ArticleModel({
-              id: `art-${Date.now()}`,
-              slug: subDoc.headline.slice(0, 40).replace(/[^a-zA-Z0-9\u0900-\u097F]/g, '-').toLowerCase(),
-              headline: subDoc.headline,
-              subHeadline: subDoc.subHeadline || '',
-              body: subDoc.body,
-              excerpt: subDoc.body.slice(0, 150) + '...',
-              category: subDoc.category || 'sultanpur',
-              city: subDoc.city || 'सुल्तानपुर',
-              language: subDoc.language || 'hi',
-              coverImage: subDoc.media?.[0]?.url || 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=1000&auto=format&fit=crop&q=80',
-              mediaGallery: subDoc.media,
-              author: {
-                id: subDoc.submittedBy?.id || 'citizen_user',
-                name: `${subDoc.submittedBy?.name || 'नागरिक पत्रकार'} (सत्यापित ग्राउंड रिपोर्ट)`,
-                role: 'citizen_journalist'
-              },
-              isBreaking: false,
-              isTrending: true,
-              isSponsored: false,
-              publishedAt: timestamp,
-              viewsCount: 1,
-              likesCount: 0,
-              commentsCount: 0,
-              sharesCount: 0,
-              tags: ['नागरिक पत्रकारिता', subDoc.city || 'सुल्तानपुर'],
-              readingTimeMinutes: Math.max(1, Math.ceil(subDoc.body.length / 400)),
-              status: 'published'
-            });
-            await articleDoc.save();
-            subDoc.publishedArticleId = articleDoc.id;
-            await subDoc.save();
+            await ensurePublishedArticleForSubmission(subDoc, timestamp);
           }
+
+          updated = subDoc.toObject();
+          platformStore.reviewSubmission(id, action, comments, reviewerName, {
+            skipArticleCreation: true,
+            articleId: subDoc.publishedArticleId,
+          });
         }
       }
-    } catch (dbErr: any) {
-      console.warn('MongoDB review error:', dbErr?.message);
+    } catch (dbErr: unknown) {
+      console.warn('MongoDB review error:', dbErr instanceof Error ? dbErr.message : dbErr);
+    }
+
+    if (!handledByDb) {
+      updated = platformStore.reviewSubmission(id, action, comments, reviewerName);
     }
 
     if (!updated) {
