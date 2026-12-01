@@ -19,12 +19,14 @@ export default function CategoryListingPage() {
   const [playingId, setPlayingId] = useState<string | null>(null);
 
   const [articles, setArticles] = useState<Article[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
 
   useEffect(() => {
     if (!sessionReady) return;
     let cancelled = false;
 
     const loadCategoryArticles = async () => {
+      setIsLoading(true);
       try {
         const res = await fetch(`/api/articles?lang=${encodeURIComponent(language)}`);
         const data = await res.json();
@@ -42,6 +44,10 @@ export default function CategoryListingPage() {
       } catch {
         if (!cancelled) {
           setArticles([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
         }
       }
     };
@@ -112,7 +118,16 @@ export default function CategoryListingPage() {
 
         {/* Articles Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-12">
-          {filtered.length === 0 ? (
+          {isLoading ? (
+            [0, 1, 2, 3, 4, 5].map((idx) => (
+              <div key={idx} className="bg-white dark:bg-slate-800 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 p-4 space-y-3 animate-pulse">
+                <div className="aspect-video w-full rounded-xl bg-slate-200 dark:bg-slate-700" />
+                <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-1/3" />
+                <div className="h-5 bg-slate-200 dark:bg-slate-700 rounded w-5/6" />
+                <div className="h-4 bg-slate-200 dark:bg-slate-700 rounded w-full" />
+              </div>
+            ))
+          ) : filtered.length === 0 ? (
             <div className="col-span-full p-12 text-center bg-white dark:bg-slate-800 rounded-2xl border text-slate-500">
               इस श्रेणी में अभी और खबरें संकलित की जा रही हैं...
             </div>

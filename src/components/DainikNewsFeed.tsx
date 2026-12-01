@@ -23,6 +23,9 @@ import { extractTakeaways, stripHtml } from '@/lib/textCleaners';
 
 interface DainikNewsFeedProps {
   articles: Article[];
+  isLoading?: boolean;
+  loadError?: boolean;
+  onRetry?: () => void;
   activeTopic: string;
   onSelectTopic: (topicId: string) => void;
   onOpenFilterDrawer?: () => void;
@@ -30,6 +33,9 @@ interface DainikNewsFeedProps {
 
 export default function DainikNewsFeed({
   articles,
+  isLoading = false,
+  loadError = false,
+  onRetry,
   activeTopic,
   onSelectTopic,
   onOpenFilterDrawer
@@ -209,8 +215,43 @@ export default function DainikNewsFeed({
         </div>
       </div>
 
-      {/* 2. MAIN FEATURED STORY (DAINIK BHASKAR STYLE) */}
-      {leadArticle && (
+      {/* 2. MAIN FEATURED STORY (OR LOADING SKELETON) */}
+      {isLoading ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4 animate-pulse" aria-busy="true" aria-label="Loading news">
+          <div className="flex items-center justify-between gap-2">
+            <div className="h-4 w-32 bg-amber-100 dark:bg-amber-950/60 rounded-full" />
+            <span className="text-xs font-semibold text-slate-400">
+              {language === 'en' ? 'Loading latest news...' : language === 'ur' ? 'تازہ خبریں لوڈ ہو رہی ہیں...' : 'ताज़ा खबरें लोड हो रही हैं...'}
+            </span>
+          </div>
+          <div className="h-7 sm:h-9 bg-slate-200 dark:bg-slate-800 rounded-lg w-5/6" />
+          <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-2/3" />
+          <div className="w-full h-[260px] sm:h-[340px] bg-slate-200 dark:bg-slate-800 rounded-2xl" />
+          <div className="flex items-center justify-between pt-2">
+            <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-40" />
+            <div className="h-7 bg-slate-200 dark:bg-slate-800 rounded-lg w-24" />
+          </div>
+        </div>
+      ) : loadError ? (
+        <div className="bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/50 rounded-2xl p-8 text-center shadow-xs space-y-3">
+          <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+            {language === 'en'
+              ? 'Unable to load news right now. Please try again.'
+              : language === 'ur'
+              ? 'اس وقت خبریں لوڈ نہیں ہو سکیں۔ براہِ کرم دوبارہ کوشش کریں۔'
+              : 'अभी खबरें लोड नहीं हो सकीं। कृपया पुनः प्रयास करें।'}
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-bold cursor-pointer transition"
+            >
+              {language === 'en' ? 'Retry' : language === 'ur' ? 'دوبارہ کوشش کریں' : 'पुनः प्रयास करें'}
+            </button>
+          )}
+        </div>
+      ) : leadArticle ? (
         <article className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition min-w-0">
           
           {/* BIG HEADLINE (Dainik Bhaskar Signature Emerald/Dark Bold Font Size) */}
@@ -379,6 +420,16 @@ export default function DainikNewsFeed({
           </div>
 
         </article>
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center shadow-xs">
+          <p className="text-sm font-bold text-slate-700 dark:text-slate-200">
+            {language === 'en'
+              ? 'No news stories found for the selected filter.'
+              : language === 'ur'
+              ? 'منتخب فلٹر کے لیے کوئی خبر دستیاب نہیں ہے۔'
+              : 'चुने गए फ़िल्टर में अभी कोई खबर उपलब्ध नहीं है।'}
+          </p>
+        </div>
       )}
 
       {/* 3. CONTINUOUS CLEAN NEWS STREAM (Big Font Size, High Contrast, Clear Layout) */}
@@ -391,11 +442,32 @@ export default function DainikNewsFeed({
             </span>
           </h2>
           <span className="text-xs text-slate-500">
-            {streamArticles.length} {language === 'en' ? 'more stories available' : language === 'ur' ? 'مزید خبریں دستیاب' : 'अन्य खबरें उपलब्ध'}
+            {isLoading
+              ? (language === 'en' ? 'Loading news...' : language === 'ur' ? 'خبریں لوڈ ہو رہی ہیں...' : 'खबरें लोड हो रही हैं...')
+              : `${streamArticles.length} ${language === 'en' ? 'more stories available' : language === 'ur' ? 'مزید خبریں دستیاب' : 'अन्य खबरें उपलब्ध'}`}
           </span>
         </div>
 
-        {streamArticles.map((art) => {
+        {isLoading && (
+          <div className="space-y-4">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 flex flex-col md:flex-row gap-4 md:gap-6 animate-pulse"
+              >
+                <div className="w-full md:w-56 aspect-[16/10] shrink-0 rounded-xl bg-slate-200 dark:bg-slate-800" />
+                <div className="flex-1 space-y-3 py-1">
+                  <div className="h-3.5 bg-slate-200 dark:bg-slate-800 rounded w-36" />
+                  <div className="h-5 bg-slate-200 dark:bg-slate-800 rounded w-4/5" />
+                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-full" />
+                  <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-2/3" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {!isLoading && streamArticles.map((art) => {
           const isSaved = savedArticleIds.includes(art.id);
 
           const getCategoryDisplay = () => {

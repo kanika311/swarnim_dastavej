@@ -14,6 +14,9 @@ import { MapPin, X } from 'lucide-react';
 export default function HomePage() {
   const { selectedCity, setSelectedCity, fontSize, homeViewMode, language, sessionReady } = useApp();
   const [articles, setArticles] = useState<Article[]>([]);
+  const [isLoadingArticles, setIsLoadingArticles] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<boolean>(false);
+  const [reloadKey, setReloadKey] = useState<number>(0);
   const [activeTopic, setActiveTopic] = useState<string>('all');
   const [showMobileTopicsDrawer, setShowMobileTopicsDrawer] = useState<boolean>(false);
 
@@ -23,13 +26,17 @@ export default function HomePage() {
     let cancelled = false;
 
     const loadArticles = async () => {
+      setIsLoadingArticles(true);
+      setLoadError(false);
       try {
         const res = await fetch(`/api/articles?lang=${encodeURIComponent(language)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         let incoming: Article[] = data.success && Array.isArray(data.data) ? data.data : [];
 
         if (incoming.length === 0 && language !== 'hi') {
           const fallbackRes = await fetch('/api/articles');
+          if (!fallbackRes.ok) throw new Error(`HTTP ${fallbackRes.status}`);
           const fallbackData = await fallbackRes.json();
           incoming = fallbackData.success && Array.isArray(fallbackData.data) ? fallbackData.data : [];
         }
@@ -40,6 +47,11 @@ export default function HomePage() {
       } catch {
         if (!cancelled) {
           setArticles([]);
+          setLoadError(true);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingArticles(false);
         }
       }
     };
@@ -48,7 +60,7 @@ export default function HomePage() {
     return () => {
       cancelled = true;
     };
-  }, [language, sessionReady]);
+  }, [language, sessionReady, reloadKey]);
 
   const fontClass = fontSize === 'lg' ? 'text-lg' : fontSize === 'sm' ? 'text-sm' : 'text-base';
 
@@ -92,6 +104,9 @@ export default function HomePage() {
               {/* PANEL 2 (CENTER): News Feed, Big Headline, Media & Stream (Shows DIRECTLY on mobile!) */}
               <DainikNewsFeed
                 articles={articles}
+                isLoading={isLoadingArticles}
+                loadError={loadError}
+                onRetry={() => setReloadKey((k) => k + 1)}
                 activeTopic={activeTopic}
                 onSelectTopic={setActiveTopic}
                 onOpenFilterDrawer={() => setShowMobileTopicsDrawer(true)}
